@@ -85,7 +85,11 @@ class Rete {
       return [b.length >> 8, b.length & 255, ...b];
     };
     ws.onopen = () => ws.send(pacco(16, [...str("MQTT"), 4, 2, 0, 60, ...str("g" + rid())]));
-    ws.onclose = ws.onerror = giu;
+    ws.onclose = (e) => {
+      l.err = (l.err || "") && e.code === 1006 ? l.err : "codice " + e.code;
+      giu();
+    };
+    ws.onerror = giu;
     setTimeout(() => {
       if (!l.ok && l.ws === ws) ws.close();
     }, 9e3);
@@ -172,7 +176,7 @@ async function coppia() {
 async function tvNuova() {
   const cod = String(1e3 + crypto.getRandomValues(new Uint16Array(1))[0] % 9e3), c = await coppia(), [st, k] = await canale(cod);
   document.body.className = "tv";
-  schermo("cod", `<div class="mid"><p style="font-size:4vmin">Sul telefono apri il link del gioco, tocca <b>Accendi la TV</b> e scrivi</p><div style="font-size:34vmin;font-weight:700;line-height:1;letter-spacing:.06em">${cod}</div></div>`);
+  schermo("cod", `<div class="mid"><p style="font-size:4vmin">Sul telefono apri il link del gioco, tocca <b>Accendi la TV</b> e scrivi</p><div style="font-size:34vmin;font-weight:700;line-height:1;letter-spacing:.06em">${cod}</div><p id="st" style="font-size:3vmin">Mi collego…</p></div>`);
   const R = new Rete("a", async (m) => {
     if (!m || !m.pub) return;
     try {
@@ -183,7 +187,12 @@ async function tvNuova() {
     } catch {
     }
   }, st, k);
-  setInterval(() => R.manda("b", { pub: c.pub }), 1200);
+  const t0 = Date.now();
+  setInterval(() => {
+    R.manda("b", { pub: c.pub });
+    const e = document.getElementById("st");
+    if (e) e.textContent = R.viva ? "Collegata, aspetto il telefono" : Date.now() - t0 < 12e3 ? "Mi collego…" : "Non riesco a collegarmi: " + R.linee.map((l) => l.u.split("/")[2].split(":")[0] + " " + (l.err || "muto")).join(", ") + " · ore " + (/* @__PURE__ */ new Date()).toLocaleString("it-IT");
+  }, 1200);
 }
 async function accendi(cod) {
   const c = await coppia(), [st, k] = await canale(cod);
