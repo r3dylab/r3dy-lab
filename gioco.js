@@ -106,7 +106,7 @@ class Rete {
         }
         if (m[0] === "EOSE" && !l.ok) pronta();
         else if (m[0] === "EVENT") {
-          if (!l.ok) pronta();
+          if (!l.ok) return;
           try {
             this.arriva(db64(m[2].content));
           } catch {
@@ -270,7 +270,8 @@ function telefono() {
       saluta();
       return;
     }
-    if (S && (m.avvio < S.avvio || m.avvio === S.avvio && m.s < S.s)) return;
+    if (S && (m.avvio === S.avvio ? m.s < S.s : m.su > S.su + Date.now() - ult)) return;
+    if (S && S.avvio !== m.avvio) mio = null;
     S = m;
     ult = Date.now();
     if (chiesto && S.g.some((p) => p.id === io.id)) chiesto = null;
@@ -284,7 +285,13 @@ function telefono() {
     stato();
   }, 2500);
   function stato() {
-    const giu = !R.viva || S && Date.now() - ult > 13e3;
+    if (S && R.viva && Date.now() - ult > 13e3) {
+      S = null;
+      chiesto = null;
+      acc = 0;
+      disegna();
+    }
+    const giu = !R.viva || S && Date.now() - ult > 9e3;
     let e = document.querySelector(".off");
     if (giu && !e) {
       e = document.createElement("div");
@@ -369,7 +376,7 @@ function telefono() {
   function disegna() {
     document.body.className = "";
     if (!S && acc) return schermo("acc" + acc, acc === 2 ? `<div class="mid"><h1>Accendo la TV…</h1><p>Se non parte in dieci secondi, ricontrolla il numero.</p><button data-acc="1">Riscrivi il numero</button></div>` : `<div class="mid"><h1>Che numero c’è sulla TV?</h1><p>Sul browser della TV apri<br><b>${esc((location.host + location.pathname).replace(/\/$/, ""))}</b></p><form class="riga"><input inputmode="numeric" maxlength="4" autocomplete="off" aria-label="Numero sulla TV"><button>Vai</button></form><button class="link" data-noacc="1">Indietro</button></div>`);
-    if (!S) return schermo("att", '<div class="mid"><h1>Ci siamo quasi</h1><p>Aspetto che si accenda la TV.</p></div><button class="avanti" data-acc="1">Accendi la TV</button><button class="link" data-tv="1">Usa questo schermo come TV</button>');
+    if (!S) return schermo("att", '<div class="mid"><h1>Ci siamo quasi</h1><p>La TV non è ancora accesa. Se deve accenderla qualcun altro, resta qui.</p></div><button class="avanti" data-acc="1">Accendi la TV</button><button class="link" data-tv="1">Usa questo schermo come TV</button>');
     const me = S.g.find((p) => p.id === io.id);
     if (!me) {
       if (chiesto && io.nome) return schermo("entro", '<div class="mid"><h1>Entro…</h1></div>');
@@ -422,7 +429,7 @@ async function tv() {
     if (G.n < 0) G.f = "sala";
     G.r = {};
   }
-  const avvio = Date.now(), visto = {};
+  const avvio = Date.now() + Math.random(), visto = {};
   let fine = 0, tm, morta = false;
   const salva = () => {
     G.quando = Date.now();
@@ -431,7 +438,7 @@ async function tv() {
   const R = new Rete(["p", "t"], (m) => {
     if (!m) return manda();
     if (!m.avvio) return riceve(m);
-    if (m.avvio > avvio && !morta) {
+    if (m.avvio !== avvio && m.su < Date.now() - avvio && !morta) {
       morta = true;
       clearTimeout(tm);
       schermo("morta", '<div class="mid"><h1>Il gioco è aperto su un altro schermo</h1><button onclick="location.reload()">Riportalo qui</button></div>');
@@ -444,7 +451,7 @@ async function tv() {
   function manda(batt) {
     if (morta) return;
     const q = D.d[G.n], c = G.f !== "sala" && G.f !== "fine" && q;
-    R.manda("t", { avvio, s: ++sq, f: G.f, n: G.n, v: G.v, boss: G.boss, nomi: D.nomi, q: c ? q.q : "", a: c && G.f !== "leggi" ? q.a : [], voto: !!(q && q.voto), resta: Math.max(0, fine - Date.now()), r: Object.keys(G.r), g: G.g.map((p) => {
+    R.manda("t", { avvio, su: Date.now() - avvio, s: ++sq, f: G.f, n: G.n, v: G.v, boss: G.boss, nomi: D.nomi, q: c ? q.q : "", a: c && G.f !== "leggi" ? q.a : [], voto: !!(q && q.voto), resta: Math.max(0, fine - Date.now()), r: Object.keys(G.r), g: G.g.map((p) => {
       var _a;
       return { id: p.id, nome: p.nome, p: p.p, d: p.d || 0, e: (_a = p.e) != null ? _a : -1, pos: pos(p) };
     }) }, batt === true);
