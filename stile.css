@@ -488,3 +488,14 @@ canvas#cor {
     gap: 8px;
   }
 }
+.avanti.chiaro {
+  background: var(--carta);
+}
+.giu-tv .poco {
+  background: none;
+  color: #b9cfc8;
+  font-weight: 500;
+}
+.pie .link {
+  padding: 12px 16px;
+}

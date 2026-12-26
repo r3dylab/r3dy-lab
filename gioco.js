@@ -262,7 +262,7 @@ function schermo(id, html) {
   return true;
 }
 function telefono() {
-  let io = mem.get("io-" + stanza) || { id: rid(), nome: "" }, S = null, ult = 0, mio = null, t0 = 0, altro = false, conf = null, chiesto = null, acc = 0;
+  let io = mem.get("io-" + stanza) || { id: rid(), nome: "" }, S = null, ult = 0, mio = null, t0 = 0, altro = false, conf = null, chiesto = null, acc = 0, menu = false;
   const salva = () => mem.set("io-" + stanza, io);
   salva();
   const R = new Rete("t", (m) => {
@@ -271,7 +271,7 @@ function telefono() {
       return;
     }
     if (S && (m.avvio === S.avvio ? m.s < S.s : m.su > S.su + Date.now() - ult)) return;
-    if (S && S.avvio !== m.avvio) mio = null;
+    if (S && (S.avvio !== m.avvio || S.gg !== m.gg)) mio = null;
     S = m;
     ult = Date.now();
     if (chiesto && S.g.some((p) => p.id === io.id)) chiesto = null;
@@ -354,6 +354,15 @@ function telefono() {
       (_a = navigator.vibrate) == null ? void 0 : _a.call(navigator, 30);
       manda({ k: "r", ...mio });
       disegna();
+    } else if (d.menu != null) {
+      menu = d.menu === "1";
+      app.dataset.v = "";
+      disegna();
+    } else if (d.k) {
+      menu = false;
+      manda({ k: d.k, v: S.v });
+      app.dataset.v = "";
+      disegna();
     } else if (d.av) {
       b.disabled = true;
       setTimeout(() => b.disabled = false, 900);
@@ -388,7 +397,9 @@ function telefono() {
         return `<button data-n="${esc(n)}"${p ? ' class="preso" data-preso="1"' : ""}>${esc(n)}${p ? " ✓" : ""}</button>`;
       }).join("")}<button class="altro" data-altro="1">Un altro nome</button></div>`);
     }
-    const boss = S.boss === io.id, av = (t) => boss ? `<button class="avanti" data-av="1">${t}</button>` : "", pie = `<div class="pie"><span>${esc(me.nome)}</span><span>${me.p} punti</span></div>`, k = S.f + S.n + S.v + boss;
+    const boss = S.boss === io.id, av = (t) => boss ? `<button class="avanti" data-av="1">${t}</button>` : "", pie = `<div class="pie"><span>${esc(me.nome)}</span>${boss ? '<button class="link" data-menu="1">Termina</button>' : ""}<span>${me.p} punti</span></div>`, k = S.f + S.n + S.v + boss;
+    if (!boss || S.f === "sala" || S.f === "fine") menu = false;
+    if (menu) return schermo("menu", `<div class="mid"><h1>Che facciamo?</h1><button class="avanti" data-menu="0">Continua a giocare</button><button class="avanti chiaro" data-k="podio">Finisci qui e mostra il podio</button><button class="avanti chiaro" data-k="azzera">Ricomincia da capo</button><p>Da capo: stessi giocatori, punti a zero.</p></div>`);
     if (S.f === "sala") return schermo("sala" + boss + me.nome, `<div class="mid"><h1>Ciao ${esc(me.nome)}</h1><p>Sei dentro. Guarda la TV.</p><button class="link" data-cambia="1">Non sono ${esc(me.nome)}</button></div>${boss ? '<p style="text-align:center">Quando ci siete tutti, parti tu:</p>' : ""}${av("Inizia il gioco")}`);
     if (S.f === "leggi") return schermo(k, `<div class="mid"><p>Domanda ${S.n + 1}</p><h1>${esc(S.q)}</h1><p>Guarda la TV</p></div>${pie}`);
     if (S.f === "apri") {
@@ -402,10 +413,10 @@ function telefono() {
       const T = S.voto ? e === 1 ? "Come la maggioranza" : e === 0 ? "Voto solitario" : "Non hai votato" : e === 1 ? "Giusta!" : e === 0 ? "Sbagliata" : "Tempo scaduto";
       return schermo(k, `<div class="mid"><h1>${T}</h1><div class="big">+${me.d}</div><p>Sei ${me.pos}° su ${S.g.length}</p></div>${av("Avanti")}${pie}`);
     }
-    if (S.f === "classifica") return schermo(k, `<div class="mid"><p>Per ora sei</p><div class="big">${me.pos}°</div><p>${me.p} punti</p></div>${av("Prossima domanda")}`);
+    if (S.f === "classifica") return schermo(k, `<div class="mid"><p>Per ora sei</p><div class="big">${me.pos}°</div><p>${me.p} punti</p></div>${av("Prossima domanda")}${pie}`);
     if (S.f === "fine") {
       document.body.className = me.pos === 1 ? "ok" : "";
-      return schermo(k, `<div class="mid"><p>${me.pos === 1 ? "Hai vinto tu" : "Finito"}</p><div class="big">${me.pos}°</div><h1>${esc(me.nome)}</h1><p>${me.p} punti</p></div>`);
+      return schermo(k, `<div class="mid"><p>${me.pos === 1 ? "Hai vinto tu" : "Finito"}</p><div class="big">${me.pos}°</div><h1>${esc(me.nome)}</h1><p>${me.p} punti</p></div>${boss ? '<button class="avanti" data-k="azzera">Gioca di nuovo</button>' : ""}`);
     }
   }
   disegna();
@@ -420,7 +431,7 @@ async function tv() {
     return schermo("err", '<div class="mid"><h1>Non riesco ad aprire le domande</h1><p>Controlla che il link sia completo e ricarica.</p></div>');
   }
   const N = D.d.length;
-  const nuovo = () => ({ f: "sala", n: -1, v: 0, g: [], r: {}, boss: null });
+  const nuovo = () => ({ f: "sala", n: -1, v: 0, g: [], r: {}, boss: null, gg: rid() });
   let G = mem.get(mk);
   if (!G || Date.now() - (G.quando || 0) > 6 * 36e5) G = nuovo();
   if (G.f === "leggi" || G.f === "apri") {
@@ -451,7 +462,7 @@ async function tv() {
   function manda(batt) {
     if (morta) return;
     const q = D.d[G.n], c = G.f !== "sala" && G.f !== "fine" && q;
-    R.manda("t", { avvio, su: Date.now() - avvio, s: ++sq, f: G.f, n: G.n, v: G.v, boss: G.boss, nomi: D.nomi, q: c ? q.q : "", a: c && G.f !== "leggi" ? q.a : [], voto: !!(q && q.voto), resta: Math.max(0, fine - Date.now()), r: Object.keys(G.r), g: G.g.map((p) => {
+    R.manda("t", { avvio, su: Date.now() - avvio, s: ++sq, f: G.f, n: G.n, v: G.v, gg: G.gg, boss: G.boss, nomi: D.nomi, q: c ? q.q : "", a: c && G.f !== "leggi" ? q.a : [], voto: !!(q && q.voto), resta: Math.max(0, fine - Date.now()), r: Object.keys(G.r), g: G.g.map((p) => {
       var _a;
       return { id: p.id, nome: p.nome, p: p.p, d: p.d || 0, e: (_a = p.e) != null ? _a : -1, pos: pos(p) };
     }) }, batt === true);
@@ -508,7 +519,8 @@ async function tv() {
       manda();
       conta();
       tuttiFatto();
-    } else if (m.k === "avanti" && m.id === G.boss && m.v === G.v) avanti();
+    } else if ((m.k === "azzera" || m.k === "podio") && m.id === G.boss && m.v === G.v) m.k === "azzera" ? azzera() : podio();
+    else if (m.k === "avanti" && m.id === G.boss && m.v === G.v) avanti();
   }
   function tuttiFatto() {
     const at = G.g.filter((p) => vivo(p) || G.r[p.id]);
@@ -566,6 +578,24 @@ async function tv() {
     suono(523, 0.12);
     suono(784, 0.25, 0.12);
   }
+  function podio() {
+    if (G.f === "sala" || G.f === "fine") return;
+    clearTimeout(tm);
+    if (G.f === "leggi" || G.f === "apri") G.r = {};
+    vai("fine");
+    fanfara();
+  }
+  function azzera() {
+    clearTimeout(tm);
+    const g = G.g.filter((p) => vivo(p) || p.id === G.boss).map((p) => ({ id: p.id, nome: p.nome, p: 0 })), bo = G.boss, v = G.v;
+    G = nuovo();
+    G.g = g;
+    G.boss = bo;
+    G.v = v;
+    const c = document.getElementById("cor");
+    if (c) c.remove();
+    vai("sala");
+  }
   function avanti() {
     if (G.f === "sala") {
       if (G.g.length) domanda();
@@ -588,7 +618,7 @@ async function tv() {
     if (e.key === "f") (_b = (_a = document.documentElement).requestFullscreen) == null ? void 0 : _b.call(_a);
   });
   app.addEventListener("click", (e) => {
-    var _a, _b, _c;
+    var _a, _b;
     const b = e.target.closest("button");
     if (!b) return;
     audio();
@@ -603,25 +633,19 @@ async function tv() {
       manda();
       disegna();
     }
-    if (d.zero) {
-      if (d.zero === "1") {
-        b.dataset.zero = "2";
+    if (d.due) {
+      if (d.due === "1") {
+        const t = b.textContent;
+        b.dataset.due = "2";
         b.textContent = "Sicuro? Tocca ancora";
         setTimeout(() => {
           if (b.isConnected) {
-            b.dataset.zero = "1";
-            b.textContent = "Ricomincia da zero";
+            b.dataset.due = "1";
+            b.textContent = t;
           }
         }, 3e3);
-      } else {
-        const g = G.g.map((p) => ({ id: p.id, nome: p.nome, p: 0 })), bo = G.boss, v = G.v;
-        G = nuovo();
-        G.g = g;
-        G.boss = bo;
-        G.v = v + 1;
-        (_c = document.getElementById("cor")) == null ? void 0 : _c.remove();
-        vai("sala");
-      }
+      } else if (d.cosa === "podio") podio();
+      else azzera();
     }
   });
   let ac;
@@ -696,7 +720,7 @@ async function tv() {
     const e = document.getElementById("cn");
     if (e) e.textContent = Object.keys(G.r).length + " su " + G.g.length;
   };
-  const barra = (t, b) => `<div class="giu-tv"><span>${t}</span>${b ? `<button data-av="1">${b}</button>` : ""}</div>`;
+  const barra = (t, b) => `<div class="giu-tv"><span>${t}</span><span><button class="poco" data-due="1" data-cosa="podio">Termina</button>${b ? ` <button data-av="1">${b}</button>` : ""}</span></div>`;
   function disegna() {
     if (morta) return;
     const q = D.d[G.n];
@@ -731,7 +755,7 @@ async function tv() {
     if (G.f === "classifica") return schermo("cl" + G.v, `<h1 style="text-align:center">Classifica</h1><div class="cl">${ordine().slice(0, 10).map((p) => `<div><span>${pos(p)}</span><span>${esc(p.nome)}</span><small>${p.d ? "+" + p.d : ""}</small><span>${p.p}</span></div>`).join("")}</div>${barra(`Mancano ${N - G.n - 1} domande`, "Prossima domanda")}`);
     if (G.f === "fine") {
       const o = ordine(), t = [[o[1], 52, "c1", 0.5], [o[0], 72, "c0", 1.2], [o[2], 40, "c3", 0]].filter((x) => x[0]);
-      return schermo("fine" + G.v, `<h1 style="text-align:center">${esc(D.fine)}</h1><div class="pod">${t.map(([p, h, c, r]) => `<div class="${c}" style="height:${h * 0.82}vmin;animation-delay:${r}s"><span class="big">${pos(p)}</span>${esc(p.nome)}<small>${p.p}</small></div>`).join("")}</div><div class="giu-tv"><span>${o.slice(3).map((p) => `${pos(p)}. ${esc(p.nome)} ${p.p}`).join("&ensp; ")}</span><button data-zero="1">Ricomincia da zero</button></div>`);
+      return schermo("fine" + G.v, `<h1 style="text-align:center">${esc(D.fine)}</h1><div class="pod">${t.map(([p, h, c, r]) => `<div class="${c}" style="height:${h * 0.82}vmin;animation-delay:${r}s"><span class="big">${pos(p)}</span>${esc(p.nome)}<small>${p.p}</small></div>`).join("")}</div><div class="giu-tv"><span>${o.slice(3).map((p) => `${pos(p)}. ${esc(p.nome)} ${p.p}`).join("&ensp; ")}</span><button data-due="1" data-cosa="azzera">Gioca di nuovo</button></div>`);
     }
   }
   sveglio();
