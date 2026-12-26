@@ -1,5 +1,5 @@
 "use strict";
-const BROKER = window.PROVA && [window.PROVA] || ["wss://broker.hivemq.com:8884/mqtt", "wss://broker.emqx.io:8084/mqtt", "wss://test.mosquitto.org:8081/mqtt"];
+const BROKER = window.PROVA || ["wss://relay.primal.net/", "wss://nos.lol/", "wss://relay.nostr.net/", "wss://nostr.mom/", "wss://offchain.pub/", "wss://broker.hivemq.com:8884/mqtt", "wss://broker.emqx.io:8084/mqtt", "wss://test.mosquitto.org:8081/mqtt"];
 const LEGGI = 3500, DURATA = 3e4;
 const app = document.getElementById("app"), TE = new TextEncoder(), TD = new TextDecoder();
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
@@ -37,15 +37,16 @@ class Rete {
   constructor(ascolta, su, st = stanza, k = K) {
     this.st = st;
     this.k = k;
-    this.asc = ascolta;
+    this.asc = [].concat(ascolta);
     this.su = su;
     this.visti = /* @__PURE__ */ new Set();
-    this.linee = BROKER.map((u) => ({ u, ok: false, att: 500 }));
+    this.batt = 0;
+    this.linee = BROKER.map((u) => ({ u, mq: /mqtt$/.test(u), ok: false, att: 500 }));
     this.linee.forEach((l) => this.collega(l));
     setInterval(() => this.linee.forEach((l) => {
       if (!l.ok) return;
       if (Date.now() - l.ult > 45e3) l.ws.close();
-      else l.ws.send(new Uint8Array([192, 0]));
+      else if (l.mq) l.ws.send(new Uint8Array([192, 0]));
     }), 15e3);
     const sveglia = () => {
       if (!document.hidden) this.linee.forEach((l) => {
@@ -64,35 +65,65 @@ class Rete {
   }
   collega(l) {
     if (l.ws && l.ws.readyState < 2) return;
+    let ws;
     const giu = () => {
       if (l.ws !== ws) return;
       l.ok = false;
       clearTimeout(l.t);
       l.t = setTimeout(() => this.collega(l), l.att);
-      l.att = Math.min(l.att * 2, 8e3);
+      l.att = Math.min(l.att * 2, 15e3);
     };
-    let ws;
     try {
-      ws = new WebSocket(l.u, "mqtt");
-    } catch {
+      ws = l.mq ? new WebSocket(l.u, "mqtt") : new WebSocket(l.u);
+    } catch (e) {
+      l.err = e.name;
       return;
     }
     l.ws = ws;
     ws.binaryType = "arraybuffer";
-    let buf = new Uint8Array(0);
-    const str = (s) => {
-      const b = TE.encode(s);
-      return [b.length >> 8, b.length & 255, ...b];
-    };
-    ws.onopen = () => ws.send(pacco(16, [...str("MQTT"), 4, 2, 0, 60, ...str("g" + rid())]));
     ws.onclose = (e) => {
-      l.err = (l.err || "") && e.code === 1006 ? l.err : "codice " + e.code;
+      l.err = "codice " + e.code;
       giu();
     };
     ws.onerror = giu;
     setTimeout(() => {
       if (!l.ok && l.ws === ws) ws.close();
     }, 9e3);
+    const pronta = () => {
+      l.ok = true;
+      l.att = 500;
+      this.su(null);
+    };
+    if (!l.mq) {
+      ws.onopen = () => ws.send(JSON.stringify(["REQ", "g", { kinds: [24242], "#x": this.asc.map((d) => this.st + "-" + d) }]));
+      ws.onmessage = (e) => {
+        l.ult = Date.now();
+        let m;
+        try {
+          m = JSON.parse(e.data);
+        } catch {
+          return;
+        }
+        if (m[0] === "EOSE" && !l.ok) pronta();
+        else if (m[0] === "EVENT") {
+          if (!l.ok) pronta();
+          try {
+            this.arriva(db64(m[2].content));
+          } catch {
+          }
+        } else if (m[0] === "CLOSED") {
+          l.att = 15e3;
+          ws.close();
+        }
+      };
+      return;
+    }
+    let buf = new Uint8Array(0);
+    const str = (s) => {
+      const b = TE.encode(s);
+      return [b.length >> 8, b.length & 255, ...b];
+    };
+    ws.onopen = () => ws.send(pacco(16, [...str("MQTT"), 4, 2, 0, 60, ...str("g" + rid())]));
     ws.onmessage = (e) => {
       l.ult = Date.now();
       const n = new Uint8Array(e.data), j = new Uint8Array(buf.length + n.length);
@@ -115,11 +146,11 @@ class Rete {
             ws.close();
             return;
           }
-          l.ok = true;
-          l.att = 500;
-          ws.send(pacco(130, [0, 1, ...str(`gioco/${this.st}/${this.asc}`), 0]));
+          const f = [0, 1];
+          this.asc.forEach((a) => f.push(...str(`gioco/${this.st}/${a}`), 0));
+          ws.send(pacco(130, f));
         }
-        if (t === 9) this.su(null);
+        if (t === 9) pronta();
         if (t === 3) {
           const tl = d[0] << 8 | d[1];
           this.arriva(d.slice(2 + tl));
@@ -137,15 +168,21 @@ class Rete {
     } catch {
     }
   }
-  async manda(dove, o) {
-    const p = await cifra({ ...o, m: rid() }, this.k), t = TE.encode(`gioco/${this.st}/${dove}`), b = new Uint8Array(2 + t.length + p.length);
+  // battito: messaggio di sola conferma, sui relay lo mando più di rado per non intasarli
+  async manda(dove, o, battito) {
+    const p = await cifra({ ...o, m: rid() }, this.k), pr = !battito || Date.now() - this.batt > 4500;
+    let ev;
+    if (pr && battito) this.batt = Date.now();
+    const t = TE.encode(`gioco/${this.st}/${dove}`), b = new Uint8Array(2 + t.length + p.length);
     b[0] = t.length >> 8;
     b[1] = t.length & 255;
     b.set(t, 2);
     b.set(p, 2 + t.length);
     const k = pacco(48, b);
     this.linee.forEach((l) => {
-      if (l.ok && l.ws.readyState === 1) l.ws.send(k);
+      if (!l.ok || l.ws.readyState !== 1) return;
+      if (l.mq) l.ws.send(k);
+      else if (pr) l.ws.send(ev = ev || JSON.stringify(["EVENT", firma(24242, [["x", this.st + "-" + dove]], b64(p))]));
     });
   }
 }
@@ -191,7 +228,7 @@ async function tvNuova() {
   setInterval(() => {
     R.manda("b", { pub: c.pub });
     const e = document.getElementById("st");
-    if (e) e.textContent = R.viva ? "Collegata, aspetto il telefono" : Date.now() - t0 < 12e3 ? "Mi collego…" : "Non riesco a collegarmi: " + R.linee.map((l) => l.u.split("/")[2].split(":")[0] + " " + (l.err || "muto")).join(", ") + " · ore " + (/* @__PURE__ */ new Date()).toLocaleString("it-IT");
+    if (e) e.textContent = R.viva ? "Collegata, aspetto il telefono" : Date.now() - t0 < 12e3 ? "Mi collego…" : "Non riesco a collegarmi: " + R.linee.map((l) => l.u.split("/")[2].split(":")[0] + " " + (l.err || "muto").replace("codice ", "")).join(", ") + " · ore " + (/* @__PURE__ */ new Date()).toLocaleString("it-IT");
   }, 1200);
 }
 async function accendi(cod) {
@@ -233,21 +270,21 @@ function telefono() {
       saluta();
       return;
     }
-    if (S && m.avvio < S.avvio) return;
+    if (S && (m.avvio < S.avvio || m.avvio === S.avvio && m.s < S.s)) return;
     S = m;
     ult = Date.now();
     if (chiesto && S.g.some((p) => p.id === io.id)) chiesto = null;
     disegna();
   });
-  const manda = (o) => R.manda("p", { id: io.id, nome: io.nome, ...o });
-  const saluta = () => manda({ k: "ciao" });
+  const manda = (o, b) => R.manda("p", { id: io.id, nome: io.nome, ...o }, b);
+  const saluta = (b) => manda({ k: "ciao" }, b);
   setInterval(() => {
-    saluta();
+    saluta(true);
     if (mio && S && S.n === mio.n && S.f === "apri" && !S.r.includes(io.id)) manda({ k: "r", n: mio.n, a: mio.a, ms: mio.ms });
     stato();
   }, 2500);
   function stato() {
-    const giu = !R.viva || S && Date.now() - ult > 9e3;
+    const giu = !R.viva || S && Date.now() - ult > 13e3;
     let e = document.querySelector(".off");
     if (giu && !e) {
       e = document.createElement("div");
@@ -391,12 +428,10 @@ async function tv() {
     G.quando = Date.now();
     mem.set(mk, G);
   };
-  const R = new Rete("p", (m) => {
-    if (m) riceve(m);
-    else manda();
-  });
-  new Rete("t", (m) => {
-    if (m && m.avvio > avvio && !morta) {
+  const R = new Rete(["p", "t"], (m) => {
+    if (!m) return manda();
+    if (!m.avvio) return riceve(m);
+    if (m.avvio > avvio && !morta) {
       morta = true;
       clearTimeout(tm);
       schermo("morta", '<div class="mid"><h1>Il gioco è aperto su un altro schermo</h1><button onclick="location.reload()">Riportalo qui</button></div>');
@@ -404,22 +439,23 @@ async function tv() {
   });
   const ordine = () => [...G.g].sort((a, b) => b.p - a.p);
   const pos = (p) => 1 + G.g.filter((x) => x.p > p.p).length;
-  const vivo = (p) => Date.now() - (visto[p.id] || 0) < 12e3;
-  function manda() {
+  const vivo = (p) => Date.now() - (visto[p.id] || 0) < 17e3;
+  let sq = 0;
+  function manda(batt) {
     if (morta) return;
     const q = D.d[G.n], c = G.f !== "sala" && G.f !== "fine" && q;
-    R.manda("t", { avvio, f: G.f, n: G.n, v: G.v, boss: G.boss, nomi: D.nomi, q: c ? q.q : "", a: c && G.f !== "leggi" ? q.a : [], voto: !!(q && q.voto), resta: Math.max(0, fine - Date.now()), r: Object.keys(G.r), g: G.g.map((p) => {
+    R.manda("t", { avvio, s: ++sq, f: G.f, n: G.n, v: G.v, boss: G.boss, nomi: D.nomi, q: c ? q.q : "", a: c && G.f !== "leggi" ? q.a : [], voto: !!(q && q.voto), resta: Math.max(0, fine - Date.now()), r: Object.keys(G.r), g: G.g.map((p) => {
       var _a;
       return { id: p.id, nome: p.nome, p: p.p, d: p.d || 0, e: (_a = p.e) != null ? _a : -1, pos: pos(p) };
-    }) });
+    }) }, batt === true);
   }
   setInterval(() => {
-    manda();
+    manda(true);
     if (G.f === "sala") disegna();
     if (G.f === "apri") tuttiFatto();
     if (G.f === "sala" || G.f === "svela" || G.f === "classifica") {
       const b = G.g.find((p) => p.id === G.boss);
-      if ((!b || !vivo(b)) && Date.now() - avvio > 14e3) {
+      if ((!b || !vivo(b)) && Date.now() - avvio > 18e3) {
         const x = G.g.find(vivo);
         if (x) G.boss = x.id;
       }
